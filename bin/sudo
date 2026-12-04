@@ -8,12 +8,14 @@ here=$(dirname "$0")
 [ -x "${SUDO_ASKPASS:-}" ] || SUDO_ASKPASS=$here/askpass
 export SUDO_ASKPASS
 
-# the real sudo: the first setuid one on PATH, so not this wrapper or its shims
+# the real sudo: the first one on PATH that is setuid root, in an absolute
+# dir, so not this wrapper, its shims, or a sudo planted in a project dir
 real=/usr/bin/sudo
 IFS=:
 for d in $PATH; do
-    if [ -u "${d:-.}/sudo" ]; then
-        real=${d:-.}/sudo
+    case $d in /*) ;; *) continue ;; esac
+    if [ -n "$(find -L "$d/sudo" -prune -user 0 -perm -4000 2>/dev/null)" ]; then
+        real=$d/sudo
         break
     fi
 done

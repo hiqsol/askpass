@@ -65,12 +65,26 @@ while [ "${p:-1}" -gt 1 ] && [ $i -lt 10 ]; do
     i=$((i + 1))
 done
 case $PWD in "$HOME"*) where="~${PWD#"$HOME"}" ;; *) where=$PWD ;; esac
-# Claude's description of the command, kept by claude/sudo-context.sh
-why=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/askpass/${HERDR_PANE_ID:-${TMUX_PANE:-tty}}
-why=$(find "$why" -mmin -10 2>/dev/null | grep -q . && cat "$why") || why=
+# Claude's description and whole Bash call, kept by claude/sudo-context.sh
+# (from a dir of ours only, and fresh); lib/prompt.sh strips control characters
+ctx=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/askpass
+why=
+call=
+if [ -n "$(find "$ctx" -prune -type d -user "$(id -u)" -perm 700 2>/dev/null)" ]; then
+    ctx=$ctx/${HERDR_PANE_ID:-${TMUX_PANE:-tty}}
+    if [ -n "$(find "$ctx" -mmin -10 2>/dev/null)" ]; then
+        why=$(cat "$ctx")
+        call=$(cat "$ctx.cmd" 2>/dev/null) || call=
+    fi
+fi
+# the call shows what else runs with this sudo (a later sudo in it may reuse
+# the password without asking); up to 8 lines
+[ "$call" != "$cmd" ] || call=
+indent() { sed "1s/^/$1/; 2,\$s/^/      /"; }
 export ASKPASS_INFO="$dir/info"
 {
-    [ -z "$why" ] || printf '%s\n' "$why" | sed '1s/^/why:  /; 2,$s/^/      /'
+    [ -z "$why" ] || printf '%s\n' "$why" | indent 'why:  '
+    [ -z "$call" ] || printf '%s\n' "$call" | awk 'NR <= 8; NR == 9 { print "…" }' | indent 'call: '
     printf 'who:  %s on %s in %s\n' "${who:-?}" "$(hostname)" "$where"
 } >"$ASKPASS_INFO"
 

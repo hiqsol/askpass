@@ -64,10 +64,31 @@ check "hook: description kept" '[ "$(cat "$t/run/askpass/p1")" = "List root home
 : >"$t/log"
 FAKE_ANSWER=pw env_herdr "$root/bin/askpass" x >/dev/null
 check "askpass: why shown" 'grep -q "^why:  List root home" "$t/log.info"'
+echo '{"tool_input":{"command":"sudo apt update && sudo sh x","description":"Update"}}' | hook
+FAKE_ANSWER=pw env_herdr "$root/bin/askpass" x >/dev/null
+check "askpass: whole call shown" 'grep -q "^call: sudo apt update && sudo sh x" "$t/log.info"'
 echo '{"tool_input":{"command":"sudo ls /root"}}' | hook
 check "hook: no description, no stale one" '[ ! -s "$t/run/askpass/p1" ]'
 echo '{"tool_input":{"command":"ls","description":"other"}}' | hook
 check "hook: no sudo, file untouched" '[ ! -s "$t/run/askpass/p1" ]'
+
+# a context dir that isn't ours (a symlink here) is neither written nor read
+mv "$t/run/askpass" "$t/elsewhere"
+ln -s "$t/elsewhere" "$t/run/askpass"
+echo '{"tool_input":{"command":"sudo ls","description":"planted"}}' | hook
+check "hook: foreign dir not written" '! grep -q planted "$t/elsewhere/p1"'
+rm "$t/run/askpass"
+mv "$t/elsewhere" "$t/run/askpass"
+
+# the prompt strips control characters: no escape sequence from the caller
+# (ESC, UTF-8 encoded C1 CSI) reaches the terminal
+e=$(printf '\033') csi=$(printf '\302\233')
+printf 'why:  fake%s]0;PWNED\007%s[1;2r%s2J\n' "$e" "$e" "$csi" >"$t/info"
+out=$(ASKPASS_INFO="$t/info" ASKPASS_CMD="sudo x" ASKPASS_FIFO="$t/pwout" ASKPASS_PROMPT="P${e}[2J: " \
+    sh "$root/lib/prompt.sh" </dev/null 2>/dev/null)
+check "prompt: injected escapes stripped" \
+    'case $out in *"${e}]0;"* | *"${e}[1;2r"* | *"$csi"* | *"P${e}"*) false ;; *) true ;; esac'
+check "prompt: text kept" 'case $out in *"fake]0;PWNED[1;2r2J"*) true ;; *) false ;; esac'
 
 [ $fails -eq 0 ] && echo "all passed" || echo "$fails failed"
 [ $fails -eq 0 ]

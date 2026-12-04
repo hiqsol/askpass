@@ -8,8 +8,13 @@ cols=$(stty size 2>/dev/null | cut -d' ' -f2)
 cols=${cols:-80}
 # the frame spans columns 1..cols-1 (the last one left free: no pending wrap)
 width=$((cols - 5))
-info=$([ -z "$ASKPASS_INFO" ] || fold -s -w "$width" "$ASKPASS_INFO")
-cmd=$([ -z "$ASKPASS_CMD" ] || printf '%s\n' "$ASKPASS_CMD" | fold -s -w "$width")
+# shown text comes from the caller (Claude's description, $PWD): drop control
+# characters, C0 and UTF-8 encoded C1, so no escape sequence fakes the frame
+c1="$(printf '\302')[$(printf '\200')-$(printf '\237')]"
+clean() { LC_ALL=C tr '\t' ' ' | LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed "s/$c1//g"; }
+info=$([ -z "$ASKPASS_INFO" ] || clean <"$ASKPASS_INFO" | fold -s -w "$width")
+cmd=$([ -z "$ASKPASS_CMD" ] || printf '%s\n' "$ASKPASS_CMD" | clean | fold -s -w "$width")
+ASKPASS_PROMPT=$(printf '%s' "${ASKPASS_PROMPT:-Password: }" | clean | tr -d '\n')
 
 # a herdr split below its caller: move above it, fit the height to the frame
 if [ -n "$ASKPASS_CALLER" ] && [ -n "$HERDR_PANE_ID" ]; then
@@ -39,7 +44,7 @@ printf '\033[H\033[2J'
 printf '%s╭─%s sudo %s%s╮%s\n' "$frame" "$title" "$frame" "$(line $((cols - 10)))" "$off"
 printf '%s\n' "$info" | while IFS= read -r l; do
     case $l in
-        why:* | who:*) row "$label${l%%:*}:$off${l#*:}" ;;
+        why:* | call:* | who:*) row "$label${l%%:*}:$off${l#*:}" ;;
         *) row "$l" ;;
     esac
 done
@@ -47,7 +52,7 @@ row ''
 printf '%s\n' "$cmd" | while IFS= read -r l; do row "$bold$l"; done
 row ''
 # the prompt row: draw its right border and the bottom, then back to the prompt
-printf '%s│%s %s%s%s%s%s%s│%s\n' "$frame" "$off" "$ask" "${ASKPASS_PROMPT:-Password: }" \
+printf '%s│%s %s%s%s%s%s%s│%s\n' "$frame" "$off" "$ask" "$ASKPASS_PROMPT" \
     "$off" "${e}7" "${e}[$((cols - 1))G" "$frame" "$off"
 printf '%s╰%s╯%s%s' "$frame" "$(line $((cols - 3)))" "$off" "${e}8"
 
