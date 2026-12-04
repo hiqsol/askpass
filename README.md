@@ -33,10 +33,27 @@ claude plugin marketplace add hiqsol/askpass
 claude plugin install askpass@askpass
 ```
 
-## Security
+## Security and how it works
 
-The password never appears in argv, env, logs or files; it goes through a
-private FIFO. Text from the caller is shown with control characters stripped,
-so it can't redraw the prompt. But this is a prompt, not a sandbox: an agent
-running as your user could fake one. It's a sudo wrapper that sees your
-password, so read the ~300 lines of `sh` and pin a tag.
+**askpass is a `sudo` wrapper, so it sees your password.** Its `sudo` goes
+first on your PATH and runs your system's real sudo (the first setuid-root one
+on PATH) with `-A`, which makes sudo ask askpass for the password.
+`/usr/bin/sudo` bypasses it; to stop using it, take it off your PATH.
+
+Your password:
+
+- is typed into the prompt pane with echo off;
+- goes from there to sudo through a pipe in a private temp directory (mode 700);
+- never appears in a command line, an environment variable, a log or a file,
+  and is never sent anywhere: askpass makes no network calls.
+
+What it shows is honest: the command sudo will run, the whole call it is part
+of, who ran it and why. Terminal control codes are stripped, so that text
+can't disguise itself as a different prompt.
+
+What it can't do is protect you from a malicious program already running as
+your user: such a program could draw a fake prompt of its own. askpass helps
+you see what you're approving; it isn't a sandbox.
+
+Check it yourself: about 280 lines of POSIX `sh` in `bin/`, `lib/` and
+`claude/`. Install a pinned tag and read the diff before updating.
