@@ -2,7 +2,7 @@ id = "hiqsol.askpass"
 name = "Askpass"
 version = "0.1.0"
 min_herdr_version = "0.9.0"
-description = "sudo password prompt in a split above the asking pane, marked blocked (red cross)"
+description = "Don't miss a sudo waiting in a background tab: herdr flags the tab and opens the prompt there"
 platforms = ["linux", "macos"]
 
 # shims for bin/sudo and bin/askpass at a stable path: put it first on PATH

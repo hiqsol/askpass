@@ -1,6 +1,7 @@
 # askpass
 
-A sudo password prompt that shows up where sudo asks, and tells you about it.
+Don't miss a sudo waiting in a background tab: herdr flags the tab and opens
+the password prompt there.
 
 Any `sudo` in any tab — yours, a script in a background tab, a coding agent
 with no terminal — asks for the password in a small split that opens above the
