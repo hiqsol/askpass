@@ -32,7 +32,7 @@ fifo="$dir/pw"
 mkfifo -m 600 "$fifo"
 # the caller is sudo itself: show what it is about to run
 cmd=$(ps -o args= -p "$PPID" | sed 's|^[^ ]*/||; s| -A | |')
-# sudo's own prompt varies ("[sudo] password for sol: ", "[sudo: authenticate] Password: ")
+# sudo's own prompt varies ("[sudo] password for dev: ", "[sudo: authenticate] Password: ")
 case ${1:-[sudo} in "[sudo"*) prompt="Password for $(id -un): " ;; *) prompt=$1 ;; esac
 export ASKPASS_FIFO="$fifo" ASKPASS_PROMPT="$prompt" ASKPASS_CMD="$cmd"
 
