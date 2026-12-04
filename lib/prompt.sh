@@ -75,6 +75,7 @@ printf '%s╰%s╯%s%s' "$frame" "$(line $((cols - 3)))" "$off" "${e}8"
 stty -echo
 # read in a foreground job of its own: herdr takes a pane whose foreground is
 # still its shell for an idle prompt and drops the blocked state askpass reports
+# and give up after 5 minutes, also closing a tmux popup, which outlives askpass
 set -m
-head -n 1 >"$ASKPASS_FIFO"
+timeout 300 head -n 1 >"$ASKPASS_FIFO"
 stty echo
