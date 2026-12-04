@@ -57,20 +57,69 @@ check "herdr: --backend" '[ "$out" = herdr ]'
 out=$(env -u HERDR_SOCKET_PATH TMUX=x "$root/bin/askpass" --backend)
 check "tmux: --backend" '[ "$out" = tmux ]'
 
+# askpass shows its parent's argv as the command sudo runs: as_sudo ARGS CMD...
+# runs CMD under a process whose argv reads "/usr/bin/sudo -A ARGS"
+as_sudo() {
+    a=$1
+    shift
+    perl -e '$0 = shift; exit(system(@ARGV) >> 8)' "/usr/bin/sudo -A $a" "$@"
+}
+# askpass under it, with the fake herdr: sudo_askpass ARGS ANSWER
+sudo_askpass() {
+    as_sudo "$1" env -u TMUX HERDR_SOCKET_PATH="$t/sock" HERDR_BIN_PATH="$t/herdr" \
+        HERDR_PANE_ID=p1 XDG_RUNTIME_DIR="$t/run" FAKE_LOG="$t/log" FAKE_ANSWER="$2" \
+        "$root/bin/askpass" x >/dev/null
+}
+can_fake=
+command -v perl >/dev/null &&
+    [ "$(as_sudo "x y" sh -c 'ps -o args= -p $PPID')" = "/usr/bin/sudo -A x y" ] && can_fake=1
+
 # Claude's PreToolUse hook keeps the description, askpass shows it as why
 hook() { env_herdr sh "$root/claude/sudo-context.sh"; }
 echo '{"tool_input":{"command":"sudo ls /root","description":"List root home"}}' | hook
 check "hook: description kept" '[ "$(cat "$t/run/askpass/p1")" = "List root home" ]'
-: >"$t/log"
-FAKE_ANSWER=pw env_herdr "$root/bin/askpass" x >/dev/null
-check "askpass: why shown" 'grep -q "^why:  List root home" "$t/log.info"'
-echo '{"tool_input":{"command":"sudo apt update && sudo sh x","description":"Update"}}' | hook
-FAKE_ANSWER=pw env_herdr "$root/bin/askpass" x >/dev/null
-check "askpass: whole call shown" 'grep -q "^call: sudo apt update && sudo sh x" "$t/log.info"'
+if [ -n "$can_fake" ]; then
+    : >"$t/log"
+    sudo_askpass "ls /root" pw
+    check "askpass: why shown" 'grep -q "^why:  List root home" "$t/log.info"'
+    sudo_askpass "rm -rf /x" pw
+    check "askpass: no why for another sudo" '! grep -q "^why:" "$t/log.info"'
+    echo '{"tool_input":{"command":"sudo lsblk","description":"Disks"}}' | hook
+    sudo_askpass "ls" pw
+    check "askpass: no why for a prefix of the call" '! grep -q "^why:" "$t/log.info"'
+    echo '{"tool_input":{"command":"sudo apt update && sudo sh x","description":"Update"}}' | hook
+    sudo_askpass "apt update" pw
+    check "askpass: whole call shown" 'grep -q "^call: sudo apt update && sudo sh x" "$t/log.info"'
+    echo '{"tool_input":{"command":"sudo sh -c '"'"'echo  hi > /etc/x'"'"'","description":"Quoted"}}' | hook
+    sudo_askpass "sh -c echo  hi > /etc/x" pw
+    check "askpass: quoted call matched" 'grep -q "^why:  Quoted" "$t/log.info"'
+else
+    echo "skip askpass why/call: perl can't set the argv ps shows here"
+fi
 echo '{"tool_input":{"command":"sudo ls /root"}}' | hook
 check "hook: no description, no stale one" '[ ! -s "$t/run/askpass/p1" ]'
 echo '{"tool_input":{"command":"ls","description":"other"}}' | hook
 check "hook: no sudo, file untouched" '[ ! -s "$t/run/askpass/p1" ]'
+
+# Claude's SessionStart hook puts the plugin's sudo first on PATH, once
+start() { env_herdr CLAUDE_PLUGIN_ROOT="$1" CLAUDE_ENV_FILE="$t/env" sh "$1/claude/session-start.sh"; }
+out=$(start "$root")
+check "session: context given" 'case $out in *"never \`sudo -S\`"*) true ;; *) false ;; esac'
+first=$(PATH=/usr/bin:/bin sh -c '. "$1"; command -v sudo' _ "$t/env")
+check "session: plugin sudo first on PATH" '[ "$first" = "$root/bin/sudo" ]'
+start "$root" >/dev/null
+check "session: PATH line written once" '[ "$(wc -l <"$t/env")" -eq 1 ]'
+rm -f "$t/env"
+out=$(env -u HERDR_SOCKET_PATH -u TMUX CLAUDE_PLUGIN_ROOT="$root" CLAUDE_ENV_FILE="$t/env" \
+    sh "$root/claude/session-start.sh")
+check "session: no backend, nothing done" '[ -z "$out" ] && [ ! -e "$t/env" ]'
+q="$t/it's here"
+mkdir -p "$q"
+cp -r "$root/bin" "$root/claude" "$q/"
+start "$q" >/dev/null
+first=$(PATH=/usr/bin:/bin sh -c '. "$1"; command -v sudo' _ "$t/env")
+check "session: quoted plugin path kept" '[ "$first" = "$q/bin/sudo" ]'
+rm -f "$t/env"
 
 # a context dir that isn't ours (a symlink here) is neither written nor read
 mv "$t/run/askpass" "$t/elsewhere"
@@ -89,6 +138,23 @@ out=$(ASKPASS_INFO="$t/info" ASKPASS_CMD="sudo x" ASKPASS_FIFO="$t/pwout" ASKPAS
 check "prompt: injected escapes stripped" \
     'case $out in *"${e}]0;"* | *"${e}[1;2r"* | *"$csi"* | *"P${e}"*) false ;; *) true ;; esac'
 check "prompt: text kept" 'case $out in *"fake]0;PWNED[1;2r2J"*) true ;; *) false ;; esac'
+
+# no invisible or bidi characters (RLO, zero width space) reach the terminal
+rlo=$(printf '\342\200\256') zw=$(printf '\342\200\213')
+printf 'why:  a%sb%sc\n' "$rlo" "$zw" >"$t/info"
+out=$(ASKPASS_INFO="$t/info" ASKPASS_CMD="sudo x${rlo}y" ASKPASS_FIFO="$t/pwout" \
+    sh "$root/lib/prompt.sh" </dev/null 2>/dev/null)
+check "prompt: bidi and zero width stripped" \
+    'case $out in *"$rlo"* | *"$zw"*) false ;; *) true ;; esac'
+check "prompt: their text kept" 'case $out in *abc*) true ;; *) false ;; esac'
+
+# a description that folds into a "who:" line gets no label of its own
+pad=$(printf 'x%.0s' $(seq 70))
+printf 'why:  %s who: fake on host\n' "$pad" >"$t/info"
+out=$(ASKPASS_INFO="$t/info" ASKPASS_CMD="sudo x" ASKPASS_FIFO="$t/pwout" \
+    sh "$root/lib/prompt.sh" </dev/null 2>/dev/null)
+check "prompt: folded text not labeled" \
+    'case $out in *"$(printf "\033[36m")who:"*) false ;; *"who: fake"*) true ;; *) false ;; esac'
 
 [ $fails -eq 0 ] && echo "all passed" || echo "$fails failed"
 [ $fails -eq 0 ]
