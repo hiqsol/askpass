@@ -32,6 +32,9 @@ fifo="$dir/pw"
 mkfifo -m 600 "$fifo"
 # the caller is sudo itself: show what it is about to run
 cmd=$(ps -o args= -p "$PPID" | sed 's|^[^ ]*/||; s| -A | |')
+# /proc mounted with hidepid hides sudo (it runs as root): say so, don't
+# ask under an empty frame
+[ -n "$cmd" ] || cmd="(command unknown: sudo's process is not visible)"
 # sudo's own prompt varies ("[sudo] password for dev: ", "[sudo: authenticate] Password: ")
 case ${1:-[sudo} in "[sudo"*) prompt="Password for $(id -un): " ;; *) prompt=$1 ;; esac
 export ASKPASS_FIFO="$fifo" ASKPASS_PROMPT="$prompt" ASKPASS_CMD="$cmd"
@@ -77,6 +80,15 @@ if [ -n "$(find "$ctx" -prune -type d -user "$(id -u)" -perm 700 2>/dev/null)" ]
         call=$(cat "$ctx.cmd" 2>/dev/null) || call=
     fi
 fi
+# kept per pane, so it may be of another call (one that needed no password, a
+# script run since, another tmux server's pane of the same id): shown only if
+# this sudo is in it, compared without quotes and with spaces squeezed (ps
+# shows argv unquoted), else nothing rather than a borrowed why
+squeeze() { printf '%s' "$1" | tr -d "'\"\\\\" | tr -s ' \t\n' '   '; }
+case " $(squeeze "$call") " in
+    *[\ \;\&\|\(\`/]"$(squeeze "$cmd")"[\ \;\&\|\)\`]*) ;;
+    *) why= call= ;;
+esac
 # the call shows what else runs with this sudo (a later sudo in it may reuse
 # the password without asking); up to 8 lines
 [ "$call" != "$cmd" ] || call=

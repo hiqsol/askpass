@@ -11,8 +11,24 @@ width=$((cols - 5))
 # shown text comes from the caller (Claude's description, $PWD): drop control
 # characters, C0 and UTF-8 encoded C1, so no escape sequence fakes the frame
 c1="$(printf '\302')[$(printf '\200')-$(printf '\237')]"
-clean() { LC_ALL=C tr '\t' ' ' | LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed "s/$c1//g"; }
-info=$([ -z "$ASKPASS_INFO" ] || clean <"$ASKPASS_INFO" | fold -s -w "$width")
+# and the invisible or reordering ones, so shown text can't hide or reverse a
+# part of itself: zero width and bidi marks U+200B-U+200F, line and paragraph
+# separators and bidi embeddings U+2028-U+202E, word joiner, invisible
+# operators and bidi isolates U+2060-U+2069, ALM U+061C, BOM U+FEFF
+x() { printf "\\$1"; }
+inv="$(x 342)$(x 200)[$(x 213)-$(x 217)$(x 250)-$(x 256)]"
+inv2="$(x 342)$(x 201)[$(x 240)-$(x 251)]"
+inv3="$(x 330)$(x 234)"
+bom="$(x 357)$(x 273)$(x 277)"
+clean() {
+    LC_ALL=C tr '\t' ' ' | LC_ALL=C tr -d '\000-\010\013-\037\177' |
+        LC_ALL=C sed "s/$c1//g; s/$inv//g; s/$inv2//g; s/$inv3//g; s/$bom//g"
+}
+# a long line folds with its continuation indented, under the label: only the
+# labels bin/askpass writes start a line, no "who:" from a folded description
+info=$([ -z "$ASKPASS_INFO" ] || clean <"$ASKPASS_INFO" | while IFS= read -r l; do
+    printf '%s\n' "$l" | fold -s -w $((width - 6)) | sed '2,$s/^/      /'
+done)
 cmd=$([ -z "$ASKPASS_CMD" ] || printf '%s\n' "$ASKPASS_CMD" | clean | fold -s -w "$width")
 ASKPASS_PROMPT=$(printf '%s' "${ASKPASS_PROMPT:-Password: }" | clean | tr -d '\n')
 
