@@ -40,7 +40,3 @@ private FIFO. Text from the caller is shown with control characters stripped,
 so it can't redraw the prompt. But this is a prompt, not a sandbox: an agent
 running as your user could fake one. It's a sudo wrapper that sees your
 password, so read the ~300 lines of `sh` and pin a tag.
-
-## Test
-
-`tests/run.sh` runs against a fake herdr. MIT license.
