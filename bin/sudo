@@ -11,6 +11,7 @@ export SUDO_ASKPASS
 # the real sudo: the first one on PATH that is setuid root, in an absolute
 # dir, so not this wrapper, its shims, or a sudo planted in a project dir
 real=/usr/bin/sudo
+set -f
 IFS=:
 for d in $PATH; do
     case $d in /*) ;; *) continue ;; esac
@@ -20,13 +21,38 @@ for d in $PATH; do
     fi
 done
 unset IFS
+set +f
 
 # options sudo refuses together with -A: -k or -K alone, -S
 case "$#:$1" in 1:-k | 1:-K | 1:--reset-timestamp | 1:--remove-timestamp) exec "$real" "$@" ;; esac
+# -S anywhere among the options, also bundled (-kS); the argument of an option
+# that takes one (-u root) is skipped, not taken for the command
+skip=
 for a; do
+    if [ -n "$skip" ]; then
+        skip=
+        continue
+    fi
     case $a in
-        -S | --stdin) exec "$real" "$@" ;;
-        -*) ;;
+        --) break ;;
+        --stdin) exec "$real" "$@" ;;
+        --user | --group | --prompt | --close-from | --chdir | --chroot | \
+            --command-timeout | --other-user | --role | --type | --host) skip=1 ;;
+        --*) ;;
+        -?*)
+            opts=${a#-}
+            while [ -n "$opts" ]; do
+                c=${opts%"${opts#?}"}
+                opts=${opts#?}
+                case $c in
+                    S) exec "$real" "$@" ;;
+                    [ugpCDRTUrt])
+                        [ -n "$opts" ] || skip=1
+                        break
+                        ;;
+                esac
+            done
+            ;;
         *) break ;;
     esac
 done
