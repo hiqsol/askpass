@@ -1,0 +1,118 @@
+#!/bin/sh
+# askpass [PROMPT] - sudo password prompt (SUDO_ASKPASS, `sudo -A`) shown where
+# it is asked: a herdr split above the calling pane, marked blocked (red cross,
+# attention alert), or a tmux popup. Shows the command, who asks, where, and
+# why (Claude's description, see claude/sudo-context.sh)
+# askpass --backend: print the backend this shell would use, fail if none
+set -e
+
+backend() {
+    if [ -n "$HERDR_SOCKET_PATH" ]; then
+        echo herdr
+    elif [ -n "$TMUX" ]; then
+        echo tmux
+    else
+        return 1
+    fi
+}
+if [ "$1" = --backend ]; then
+    backend
+    exit
+fi
+use=$(backend) || {
+    echo "askpass: needs a herdr or tmux session" >&2
+    exit 1
+}
+
+root=$(dirname "$(dirname "$(readlink -f "$0")")")
+id=hiqsol.askpass
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+fifo="$dir/pw"
+mkfifo -m 600 "$fifo"
+# the caller is sudo itself: show what it is about to run
+cmd=$(ps -o args= -p "$PPID" | sed 's|^[^ ]*/||; s| -A | |')
+# sudo's own prompt varies ("[sudo] password for sol: ", "[sudo: authenticate] Password: ")
+case ${1:-[sudo} in "[sudo"*) prompt="Password for $(id -un): " ;; *) prompt=$1 ;; esac
+export ASKPASS_FIFO="$fifo" ASKPASS_PROMPT="$prompt" ASKPASS_CMD="$cmd"
+
+# who asks: the first ancestor of sudo that is no shell, or a script a shell
+# runs, or else the interactive shell under the terminal
+who=
+p=$(ps -o ppid= -p "$PPID" | tr -d ' ')
+i=0
+while [ "${p:-1}" -gt 1 ] && [ $i -lt 10 ]; do
+    name=$(ps -o comm= -p "$p")
+    case $name in
+        sh | dash | bash | zsh | fish | ksh | mksh)
+            script=$(ps -o args= -p "$p" | awk '{
+                for (i = 2; i <= NF; i++) { if ($i == "-c") exit; if ($i !~ /^-/) { print $i; exit } }
+            }')
+            [ -z "$script" ] || {
+                who="$name ${script##*/}"
+                break
+            }
+            who=$name
+            ;;
+        env | timeout | nohup | xargs | sudo | sudo-rs) ;;
+        herdr* | tmux* | sshd* | login | systemd | *term* | ghostty | kitty | alacritty) break ;;
+        *)
+            who=$name
+            break
+            ;;
+    esac
+    p=$(ps -o ppid= -p "$p" | tr -d ' ')
+    i=$((i + 1))
+done
+case $PWD in "$HOME"*) where="~${PWD#"$HOME"}" ;; *) where=$PWD ;; esac
+# Claude's description of the command, kept by claude/sudo-context.sh
+why=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/askpass/${HERDR_PANE_ID:-${TMUX_PANE:-tty}}
+why=$(find "$why" -mmin -10 2>/dev/null | grep -q . && cat "$why") || why=
+export ASKPASS_INFO="$dir/info"
+{
+    [ -z "$why" ] || printf '%s\n' "$why" | sed '1s/^/why:  /; 2,$s/^/      /'
+    printf 'who:  %s on %s in %s\n' "${who:-?}" "$(hostname)" "$where"
+} >"$ASKPASS_INFO"
+
+case $use in
+    herdr)
+        herdr=${HERDR_BIN_PATH:-herdr}
+        # a plain clone (not installed by herdr): link it on first use
+        "$herdr" plugin list | grep -q -- "- $id " || "$herdr" plugin link "$root" >/dev/null
+        set -- --plugin "$id" --entrypoint prompt \
+            --env "ASKPASS_FIFO=$fifo" --env "ASKPASS_PROMPT=$ASKPASS_PROMPT" \
+            --env "ASKPASS_CMD=$cmd" --env "ASKPASS_INFO=$ASKPASS_INFO"
+        if [ -z "$HERDR_PANE_ID" ]; then
+            # no pane to point at (a plugin command, say): the manifest's popup
+            "$herdr" plugin pane open "$@" >/dev/null
+        else
+            # not a popup: a popup is modal (no switching to see what asks) and no
+            # pane, so herdr cannot mark it blocked; an agent's own pane takes its
+            # state from screen detection only. So: a split by the calling pane
+            # (prompt.sh moves it above and fits it), marked blocked (red cross,
+            # attention alert pointing at the caller's tab), focused within that
+            # tab only (your view stays put): go there, see, type
+            pane=$("$herdr" plugin pane open "$@" --env "ASKPASS_CALLER=$HERDR_PANE_ID" \
+                --placement split --target-pane "$HERDR_PANE_ID" --direction down --focus |
+                sed -n 's/.*"pane_id":"\([^"]*\)".*/\1/p')
+            [ -n "$pane" ] || {
+                echo "askpass: herdr could not open the prompt pane" >&2
+                exit 1
+            }
+            # gone with askpass, also on timeout: no stale prompt left behind
+            trap '"$herdr" pane close "$pane" >/dev/null 2>&1; rm -rf "$dir"' EXIT
+            "$herdr" pane report-agent "$pane" --source askpass --agent sudo \
+                --state blocked --message "$cmd" >/dev/null || :
+        fi
+        ;;
+    tmux)
+        tmux display-popup -E -w 80 -h $((9 + $(wc -l <"$ASKPASS_INFO"))) -T sudo \
+            -e "ASKPASS_FIFO=$fifo" -e "ASKPASS_PROMPT=$ASKPASS_PROMPT" \
+            -e "ASKPASS_CMD=$cmd" -e "ASKPASS_INFO=$ASKPASS_INFO" \
+            "sh '$root/lib/prompt.sh'" &
+        ;;
+esac
+
+pw=$(timeout 300 cat "$fifo")
+[ -n "$pw" ] || exit 1
+printf '%s\n' "$pw"

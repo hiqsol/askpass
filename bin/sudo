@@ -1,0 +1,37 @@
+#!/bin/sh
+# sudo - sudo that asks for the password through askpass (sudo -A) wherever
+# askpass can show it (herdr, tmux): a sudo in any tab, also one in the
+# background or with no terminal (agents, scripts), marks its pane and alerts
+# you. Plain sudo otherwise, or with a SUDO_ASKPASS of your own: only when
+# there is no terminal to ask on
+here=$(dirname "$0")
+[ -x "${SUDO_ASKPASS:-}" ] || SUDO_ASKPASS=$here/askpass
+export SUDO_ASKPASS
+
+# the real sudo: the first setuid one on PATH, so not this wrapper or its shims
+real=/usr/bin/sudo
+IFS=:
+for d in $PATH; do
+    if [ -u "${d:-.}/sudo" ]; then
+        real=${d:-.}/sudo
+        break
+    fi
+done
+unset IFS
+
+# options sudo refuses together with -A: -k or -K alone, -S
+case "$#:$1" in 1:-k | 1:-K | 1:--reset-timestamp | 1:--remove-timestamp) exec "$real" "$@" ;; esac
+for a; do
+    case $a in
+        -S | --stdin) exec "$real" "$@" ;;
+        -*) ;;
+        *) break ;;
+    esac
+done
+
+if [ "$SUDO_ASKPASS" -ef "$here/askpass" ]; then
+    "$SUDO_ASKPASS" --backend >/dev/null 2>&1 && exec "$real" -A "$@"
+fi
+# no terminal: askpass or nothing
+(: </dev/tty) 2>/dev/null || exec "$real" -A "$@"
+exec "$real" "$@"
