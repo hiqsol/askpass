@@ -9,16 +9,7 @@ the pane, tab and workspace and sends its attention alert, so you know which
 tab wants you. You can go there, see what's going on, and type the password;
 nothing modal locks you out of other tabs meanwhile.
 
-```text
-╭─ sudo ─────────────────────────────────────────────╮
-│ why:  Install the build dependencies               │
-│ who:  claude on laptop in ~/prj/app                │
-│                                                    │
-│ sudo apt install -y libssl-dev pkg-config          │
-│                                                    │
-│ Password for sol: ▏                                │
-╰────────────────────────────────────────────────────╯
-```
+![askpass in herdr: the prompt split above the pane that ran sudo](docs/screenshot.png)
 
 - **why**: the description Claude Code gave the command (with the Claude Code
   plugin below)
