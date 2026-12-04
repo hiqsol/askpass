@@ -29,9 +29,13 @@ tmux-only hosts: `git clone` this repo and put its `bin` first on PATH.
 Claude Code (sudo wrapper on its PATH, plus the why and call lines):
 
 ```sh
-claude plugin marketplace add hiqsol/askpass
+claude plugin marketplace add https://github.com/hiqsol/askpass.git#v0.1.0
 claude plugin install askpass@askpass
 ```
+
+Pin the tag there too: the Claude plugin's `sudo` is the one Claude's sudo
+calls run, so without `#v0.1.0` your password goes through whatever the
+default branch holds at the next marketplace update.
 
 ## Security and how it works
 
@@ -55,5 +59,6 @@ What it can't do is protect you from a malicious program already running as
 your user: such a program could draw a fake prompt of its own. askpass helps
 you see what you're approving; it isn't a sandbox.
 
-Check it yourself: about 280 lines of POSIX `sh` in `bin/`, `lib/` and
-`claude/`. Install a pinned tag and read the diff before updating.
+Check it yourself: about 330 lines of POSIX `sh` in `bin/`, `lib/` and
+`claude/`. Install a pinned tag (for herdr and for Claude) and read the diff before
+updating.
