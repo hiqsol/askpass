@@ -26,7 +26,7 @@ export PATH="$HOME/.local/state/herdr/plugins/hiqsol.askpass/bin:$PATH"
 ```
 
 tmux-only hosts: `git clone` this repo and put its `bin` first on PATH.
-Claude Code (sudo wrapper on its PATH, plus the why and call lines):
+Claude Code (sudo wrapper first on its PATH, plus the why and call lines):
 
 ```sh
 claude plugin marketplace add https://github.com/hiqsol/askpass.git#v0.1.0

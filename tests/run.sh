@@ -101,6 +101,26 @@ check "hook: no description, no stale one" '[ ! -s "$t/run/askpass/p1" ]'
 echo '{"tool_input":{"command":"ls","description":"other"}}' | hook
 check "hook: no sudo, file untouched" '[ ! -s "$t/run/askpass/p1" ]'
 
+# Claude's SessionStart hook puts the plugin's sudo first on PATH, once
+start() { env_herdr CLAUDE_PLUGIN_ROOT="$1" CLAUDE_ENV_FILE="$t/env" sh "$1/claude/session-start.sh"; }
+out=$(start "$root")
+check "session: context given" 'case $out in *"never \`sudo -S\`"*) true ;; *) false ;; esac'
+first=$(PATH=/usr/bin:/bin sh -c '. "$1"; command -v sudo' _ "$t/env")
+check "session: plugin sudo first on PATH" '[ "$first" = "$root/bin/sudo" ]'
+start "$root" >/dev/null
+check "session: PATH line written once" '[ "$(wc -l <"$t/env")" -eq 1 ]'
+rm -f "$t/env"
+out=$(env -u HERDR_SOCKET_PATH -u TMUX CLAUDE_PLUGIN_ROOT="$root" CLAUDE_ENV_FILE="$t/env" \
+    sh "$root/claude/session-start.sh")
+check "session: no backend, nothing done" '[ -z "$out" ] && [ ! -e "$t/env" ]'
+q="$t/it's here"
+mkdir -p "$q"
+cp -r "$root/bin" "$root/claude" "$q/"
+start "$q" >/dev/null
+first=$(PATH=/usr/bin:/bin sh -c '. "$1"; command -v sudo' _ "$t/env")
+check "session: quoted plugin path kept" '[ "$first" = "$q/bin/sudo" ]'
+rm -f "$t/env"
+
 # a context dir that isn't ours (a symlink here) is neither written nor read
 mv "$t/run/askpass" "$t/elsewhere"
 ln -s "$t/elsewhere" "$t/run/askpass"
