@@ -6,9 +6,11 @@
 set -e
 bin=${HERDR_PLUGIN_STATE_DIR:?}/bin
 root=${HERDR_PLUGIN_ROOT:-$(pwd)}
+# quoted for the shim: each ' closes, escapes and reopens the quote
+q=$(printf '%s' "$root" | sed "s/'/'\\\\''/g")
 mkdir -p "$bin"
 for f in sudo askpass; do
-    printf '#!/bin/sh\nexec '\''%s'\'' "$@"\n' "$root/bin/$f" >"$bin/$f.new"
+    printf '#!/bin/sh\nexec '\''%s'\'' "$@"\n' "$q/bin/$f" >"$bin/$f.new"
     chmod 755 "$bin/$f.new"
     mv "$bin/$f.new" "$bin/$f"
 done
