@@ -20,7 +20,15 @@ fail() {
     printf 'FAIL %s\n' "$1"
     fails=$((fails + 1))
 }
-check() { if eval "$2"; then ok "$1"; else fail "$1"; fi; }
+# check NAME TEST: a failure shows $out, what the test looked at
+check() {
+    if eval "$2"; then
+        ok "$1"
+    else
+        fail "$1"
+        printf '%s\n' "${out:-}" | sed 's/^/     out: /'
+    fi
+}
 admin() { sudo -n "$@"; }
 admin true || {
     echo "e2e: needs passwordless sudo to set up" >&2
@@ -204,8 +212,6 @@ out=$(admin -u $u env -i HOME=/home/$u USER=$u LANG=C.UTF-8 TERM=xterm \
     PATH="$w/p/bin:/usr/bin:/bin" XDG_RUNTIME_DIR=$d/run sh "$w/tmux.sh" "$pw" $d 2>&1)
 check "tmux: password typed into the popup, sudo runs" '[ "$out" = "0
 rc=0" ]'
-[ "$out" = "0
-rc=0" ] || printf '%s\n' "$out" | sed 's/^/     /'
 
 [ $fails -eq 0 ] && echo "e2e: all passed" || echo "e2e: $fails failed"
 [ $fails -eq 0 ]
