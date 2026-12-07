@@ -1,6 +1,5 @@
 {
   "name": "askpass",
-  "version": "0.1.0",
   "description": "sudo through the askpass prompt (bin/sudo on PATH), with the description Claude gives a sudo call shown as why",
   "author": {
     "name": "Andrii Vasyliev"

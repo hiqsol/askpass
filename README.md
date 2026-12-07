@@ -15,7 +15,7 @@ host, directory and the command. An empty answer, Ctrl+C or 5 minutes cancels.
 ## Install
 
 ```sh
-herdr plugin install hiqsol/askpass --ref v0.1.0
+herdr plugin install hiqsol/askpass
 herdr plugin action invoke hiqsol.askpass.setup   # or restart herdr
 ```
 
@@ -29,13 +29,9 @@ tmux-only hosts: `git clone` this repo and put its `bin` first on PATH.
 Claude Code (sudo wrapper first on its PATH, plus the why and call lines):
 
 ```sh
-claude plugin marketplace add https://github.com/hiqsol/askpass.git#v0.1.0
+claude plugin marketplace add hiqsol/askpass
 claude plugin install askpass@askpass
 ```
-
-Pin the tag there too: the Claude plugin's `sudo` is the one Claude's sudo
-calls run, so without `#v0.1.0` your password goes through whatever the
-default branch holds at the next marketplace update.
 
 ## Security and how it works
 
@@ -59,6 +55,7 @@ What it can't do is protect you from a malicious program already running as
 your user: such a program could draw a fake prompt of its own. askpass helps
 you see what you're approving; it isn't a sandbox.
 
-Check it yourself: about 330 lines of POSIX `sh` in `bin/`, `lib/` and
-`claude/`. Install a pinned tag (for herdr and for Claude) and read the diff before
-updating.
+Check it yourself: about 380 lines of POSIX `sh` in `bin/`, `lib/` and
+`claude/`. To run only code you have read, pin a commit: `--ref <commit>` for
+herdr, `hiqsol/askpass#<commit>` for Claude (a tag works too, but a tag can be
+moved). Read the diff before you move the pin.
