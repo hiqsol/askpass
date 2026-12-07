@@ -10,19 +10,35 @@ cols=${cols:-80}
 width=$((cols - 5))
 # shown text comes from the caller (Claude's description, $PWD): drop control
 # characters, C0 and UTF-8 encoded C1, so no escape sequence fakes the frame
-c1="$(printf '\302')[$(printf '\200')-$(printf '\237')]"
 # and the invisible or reordering ones, so shown text can't hide or reverse a
-# part of itself: zero width and bidi marks U+200B-U+200F, line and paragraph
-# separators and bidi embeddings U+2028-U+202E, word joiner, invisible
-# operators and bidi isolates U+2060-U+2069, ALM U+061C, BOM U+FEFF
-x() { printf "\\$1"; }
-inv="$(x 342)$(x 200)[$(x 213)-$(x 217)$(x 250)-$(x 256)]"
-inv2="$(x 342)$(x 201)[$(x 240)-$(x 251)]"
-inv3="$(x 330)$(x 234)"
-bom="$(x 357)$(x 273)$(x 277)"
+# part of itself: Unicode's default ignorables (zero width, bidi marks,
+# embeddings and isolates, fillers, variation selectors, tags) and the line and
+# paragraph separators. Each a UTF-8 byte pattern, in octal
+strip=
+del() {
+    # shellcheck disable=SC2059 # the pattern is the format: octal escapes
+    strip="$strip
+s/$(printf "$1")//g"
+}
+del '\302[\200-\237]'              # C1 controls U+0080-U+009F
+del '\302\255'                     # soft hyphen U+00AD
+del '\315\217'                     # combining grapheme joiner U+034F
+del '\330\234'                     # arabic letter mark U+061C
+del '\341\205[\237\240]'           # hangul fillers U+115F-U+1160
+del '\341\236[\264\265]'           # khmer inherent vowels U+17B4-U+17B5
+del '\341\240[\213-\217]'          # mongolian selectors U+180B-U+180F
+del '\342\200[\213-\217\250-\256]' # U+200B-U+200F, U+2028-U+202E
+del '\342\201[\240-\257]'          # word joiner, bidi isolates U+2060-U+206F
+del '\343\205\244'                 # hangul filler U+3164
+del '\357\270[\200-\217]'          # variation selectors U+FE00-U+FE0F
+del '\357\273\277'                 # BOM U+FEFF
+del '\357\276\240'                 # halfwidth hangul filler U+FFA0
+del '\357\277[\260-\270]'          # U+FFF0-U+FFF8
+del '\360\233\262[\240-\243]'      # shorthand format controls U+1BCA0-U+1BCA3
+del '\360\235\205[\263-\272]'      # musical format controls U+1D173-U+1D17A
+del '\363\240[\200-\277][\200-\277]' # tags, selectors U+E0000-U+E0FFF
 clean() {
-    LC_ALL=C tr '\t' ' ' | LC_ALL=C tr -d '\000-\010\013-\037\177' |
-        LC_ALL=C sed "s/$c1//g; s/$inv//g; s/$inv2//g; s/$inv3//g; s/$bom//g"
+    LC_ALL=C tr '\t' ' ' | LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed "$strip"
 }
 # a long line folds with its continuation indented, under the label: only the
 # labels bin/askpass writes start a line, no "who:" from a folded description
