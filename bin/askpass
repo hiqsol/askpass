@@ -31,7 +31,7 @@ trap 'rm -rf "$dir"' EXIT
 fifo="$dir/pw"
 mkfifo -m 600 "$fifo"
 # the caller is sudo itself: show what it is about to run
-cmd=$(ps -o args= -p "$PPID" | sed 's|^[^ ]*/||; s| -A | |')
+cmd=$(ps -ww -o args= -p "$PPID" | sed 's|^[^ ]*/||; s| -A | |')
 # /proc mounted with hidepid hides sudo (it runs as root): say so, don't
 # ask under an empty frame
 [ -n "$cmd" ] || cmd="(command unknown: sudo's process is not visible)"
@@ -81,14 +81,28 @@ if [ -n "$(find "$ctx" -prune -type d -user "$(id -u)" -perm 700 2>/dev/null)" ]
     fi
 fi
 # kept per pane, so it may be of another call (one that needed no password, a
-# script run since, another tmux server's pane of the same id): shown only if
-# this sudo is in it, compared without quotes and with spaces squeezed (ps
-# shows argv unquoted), else nothing rather than a borrowed why
+# script run since, another tmux server's pane of the same id): shown only for
+# a sudo of this call, else nothing rather than a borrowed why. Compared
+# without quotes and with spaces squeezed (ps shows argv unquoted): this sudo
+# is in the call, or the call is in an ancestor's command line (the shell that
+# runs it) when the shell changed the words (a glob, $HOME, ~, a script)
 squeeze() { printf '%s' "$1" | tr -d "'\"\\\\" | tr -s ' \t\n' '   '; }
-case " $(squeeze "$call") " in
-    *[\ \;\&\|\(\`/]"$(squeeze "$cmd")"[\ \;\&\|\)\`]*) ;;
-    *) why= call= ;;
-esac
+ours() {
+    c=$(squeeze "$call")
+    case " $c " in *[\ \;\&\|\(\`/]"$(squeeze "$cmd")"[\ \;\&\|\)\`\<\>]*) return ;; esac
+    p=$(ps -o ppid= -p "$PPID" | tr -d ' ')
+    i=0
+    while [ "${p:-1}" -gt 1 ] && [ $i -lt 10 ]; do
+        case $(squeeze "$(ps -ww -o args= -p "$p")") in *"$c"*) return ;; esac
+        p=$(ps -o ppid= -p "$p" | tr -d ' ')
+        i=$((i + 1))
+    done
+    return 1
+}
+if [ -z "$call" ] || ! ours; then
+    why=''
+    call=''
+fi
 # the call shows what else runs with this sudo (a later sudo in it may reuse
 # the password without asking); up to 8 lines
 [ "$call" != "$cmd" ] || call=
@@ -132,7 +146,16 @@ case $use in
         fi
         ;;
     tmux)
-        tmux display-popup -E -w 80 -h $((9 + $(wc -l <"$ASKPASS_INFO"))) -T sudo \
+        # tmux refuses a popup larger than its client, and then no prompt shows:
+        # fit it. The height is what prompt.sh shows at that width (see width
+        # there): the info folded 13 columns narrower, the command 7, 8 rows more
+        size=$(tmux display -p '#{client_width} #{client_height}')
+        cw=${size% *} ch=${size#* }
+        w=$((cw < 80 ? cw : 80))
+        h=$(($(fold -s -w $((w - 13)) "$ASKPASS_INFO" | wc -l) +
+            $(printf '%s\n' "$cmd" | fold -s -w $((w - 7)) | wc -l) + 8))
+        # shellcheck disable=SC2016 # $ASKPASS_SH is for the popup's shell
+        tmux display-popup -E -w "$w" -h $((h < ch ? h : ch)) -T sudo \
             -e "ASKPASS_FIFO=$fifo" -e "ASKPASS_PROMPT=$ASKPASS_PROMPT" \
             -e "ASKPASS_CMD=$cmd" -e "ASKPASS_INFO=$ASKPASS_INFO" \
             -e "ASKPASS_SH=$root/lib/prompt.sh" 'sh "$ASKPASS_SH"' &
