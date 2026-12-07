@@ -1,0 +1,5 @@
+# This project's own tools and tasks; devkit's are in .config/mise/conf.d/devkit.toml, mise merges both.
+# devkit writes it once and leaves it to the project.
+
+[tools]
+"pipx:hiqsol/uwiki" = "v0.33.1"   # the wiki tool lint runs; bump: mise use pipx:hiqsol/uwiki@vX
