@@ -19,8 +19,9 @@ cat >"$t/herdr" <<'EOF'
 #!/bin/sh
 echo "$*" >>"$FAKE_LOG"
 case "$1 $2 $3" in
-    "plugin list "*) echo "- hiqsol.askpass (Askpass) enabled [local:x]" ;;
+    "plugin list "*) [ -n "${FAKE_UNLISTED:-}" ] || echo "- hiqsol.askpass (Askpass) enabled [local:x]" ;;
     "plugin pane open")
+        [ -z "${FAKE_NOPANE:-}" ] || exit 1
         for a; do case $a in ASKPASS_FIFO=*) fifo=${a#*=} ;; ASKPASS_INFO=*) cp "${a#*=}" "$FAKE_LOG.info" ;; esac; done
         (printf '%s\n' "$FAKE_ANSWER" >"$fifo") >/dev/null 2>&1 &
         echo '{"result":{"pane":{"pane_id":"p9"}}}'
@@ -48,6 +49,18 @@ FAKE_ANSWER='' env_herdr "$root/bin/askpass" "x" >/dev/null
 rc=$?
 check "herdr: cancel fails" '[ $rc -ne 0 ]'
 check "herdr: split closed on cancel" 'grep -q "pane close p9" "$t/log"'
+
+# a plain clone gets linked into herdr on first use; no pane to split (a
+# plugin command): the manifest's popup; no pane opened: an error, no hang
+: >"$t/log"
+out=$(FAKE_ANSWER=pw FAKE_UNLISTED=1 env_herdr "$root/bin/askpass" x)
+check "herdr: plain clone linked" '[ "$out" = pw ] && grep -qxF "plugin link $root" "$t/log"'
+: >"$t/log"
+out=$(FAKE_ANSWER=pw env_herdr env -u HERDR_PANE_ID "$root/bin/askpass" x)
+check "herdr: no caller pane, popup" '[ "$out" = pw ] && grep -q "plugin pane open" "$t/log" && ! grep -q -- "--placement split" "$t/log"'
+err=$(FAKE_NOPANE=1 env_herdr "$root/bin/askpass" x 2>&1 >/dev/null)
+rc=$?
+check "herdr: no pane, error" '[ $rc -ne 0 ] && [ "$err" = "askpass: herdr could not open the prompt pane" ]'
 
 out=$(env -u HERDR_SOCKET_PATH -u TMUX "$root/bin/askpass" --backend)
 rc=$?
@@ -106,6 +119,19 @@ if [ -n "$can_fake" ]; then
     check "askpass: why shown under the call's shell" 'grep -q "^why:  Logs" "$t/log.info"'
     sudo_askpass "gzip /var/log/a.log /var/log/b.log" pw "zsh -c eval 'sudo ls'"
     check "askpass: no why under another call's shell" '! grep -q "^why:" "$t/log.info"'
+    # a description is kept per pane and for 10 minutes
+    echo '{"tool_input":{"command":"sudo ls /root","description":"List root home"}}' | hook
+    sudo_askpass "ls /root" pw
+    check "askpass: who is the script running sudo" 'grep -q "^who:  sh run.sh on " "$t/log.info"'
+    sudo_askpass "ls /root" pw "make install"
+    check "askpass: who is a program above sudo" 'grep -q "^who:  make" "$t/log.info"'
+    perl -e "$fake" "/usr/bin/sudo -A ls /root" env -u TMUX HERDR_SOCKET_PATH="$t/sock" \
+        HERDR_BIN_PATH="$t/herdr" HERDR_PANE_ID=p2 XDG_RUNTIME_DIR="$t/run" FAKE_LOG="$t/log" \
+        FAKE_ANSWER=pw "$root/bin/askpass" x >/dev/null
+    check "askpass: no why from another pane" '! grep -q "^why:" "$t/log.info"'
+    touch -d '-11 minutes' "$t/run/askpass/p1"
+    sudo_askpass "ls /root" pw
+    check "askpass: no stale why" '! grep -q "^why:" "$t/log.info"'
 
     # tmux: the popup fits its client, as tmux refuses a larger one and then no
     # prompt shows; a fake tmux on PATH with a 60x15 client answers the prompt
@@ -155,6 +181,32 @@ first=$(PATH=/usr/bin:/bin sh -c '. "$1"; command -v sudo' _ "$t/env")
 check "session: quoted plugin path kept" '[ "$first" = "$q/bin/sudo" ]'
 rm -f "$t/env"
 
+# herdr's startup hook writes shims at a stable path, which run this checkout
+st="$t/state"
+out=$(HERDR_PLUGIN_STATE_DIR="$st" HERDR_PLUGIN_ROOT="$q" sh "$root/lib/setup.sh")
+check "setup: shims written" '[ -x "$st/bin/sudo" ] && [ -x "$st/bin/askpass" ] && [ "$out" = "askpass: shims in $st/bin" ]'
+out=$(env_herdr "$st/bin/askpass" --backend)
+check "setup: shim runs the plugin, quoted path" '[ "$out" = herdr ]'
+HERDR_PLUGIN_STATE_DIR="$st" HERDR_PLUGIN_ROOT="$root" sh "$root/lib/setup.sh" >/dev/null
+check "setup: shims rewritten on update" 'grep -qF "exec '"'"'$root/bin/sudo'"'"'" "$st/bin/sudo" && [ -z "$(ls "$st/bin" | grep new)" ]'
+
+# the manifests parse, and every script they name is there
+if command -v python3 >/dev/null; then
+    out=$(cd "$root" && python3 - <<'PY'
+import json, re, tomllib, os
+for f in (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "hooks/hooks.json"):
+    json.load(open(f))
+herdr = tomllib.load(open("herdr-plugin.toml", "rb"))
+paths = [c["command"][1] for k in ("startup", "actions", "panes") for c in herdr[k]]
+paths += re.findall(r"CLAUDE_PLUGIN_ROOT\}/([\w./-]+)", open("hooks/hooks.json").read())
+print(" ".join(p for p in paths if not os.path.isfile(p)) or "ok", len(paths))
+PY
+    )
+    check "manifests: parse, scripts there" '[ "$out" = "ok 5" ]'
+else
+    echo "skip manifests: no python3"
+fi
+
 # a context dir that isn't ours (a symlink here) is neither written nor read
 mv "$t/run/askpass" "$t/elsewhere"
 ln -s "$t/elsewhere" "$t/run/askpass"
@@ -182,6 +234,16 @@ out=$(ASKPASS_INFO="$t/info" ASKPASS_CMD="sudo x${rlo}y" ASKPASS_FIFO="$t/pwout"
 check "prompt: bidi, zero width, soft hyphen and tags stripped" \
     'case $out in *"$rlo"* | *"$zw"* | *"$shy"* | *"$tag"*) false ;; *) true ;; esac'
 check "prompt: their text kept" 'case $out in *abcde*) true ;; *) false ;; esac'
+
+# the typed password goes to askpass through the FIFO, an empty line on cancel;
+# in a herdr split the prompt moves above its caller
+printf 'hunter2\n' | ASKPASS_FIFO="$t/pwout" sh "$root/lib/prompt.sh" >/dev/null 2>&1
+check "prompt: password handed over" '[ "$(cat "$t/pwout")" = hunter2 ]'
+: >"$t/log"
+printf '\n' | ASKPASS_FIFO="$t/pwout" ASKPASS_CALLER=p1 HERDR_PANE_ID=p9 HERDR_BIN_PATH="$t/herdr" \
+    FAKE_LOG="$t/log" sh "$root/lib/prompt.sh" >/dev/null 2>&1
+check "prompt: cancel hands an empty line" '[ "$(cat "$t/pwout")" = "" ] && [ -f "$t/pwout" ]'
+check "prompt: split moved above its caller" 'grep -q "pane swap --source-pane p9 --target-pane p1" "$t/log"'
 
 # a description that folds into a "who:" line gets no label of its own
 pad=$(printf 'x%.0s' $(seq 70))
