@@ -1,9 +1,11 @@
 # Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
-_commit: v0.3.4
+_commit: v0.4.0
 _src_path: gh:hiqdev/devkit
+branch: master
 ci: github
 python: false
-releases: none
+releases: shell
 uwiki: 0.31.1
 vault: .
+version_file: herdr-plugin.toml
 wrap: false

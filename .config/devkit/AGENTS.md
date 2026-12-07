@@ -10,6 +10,8 @@ command but setting up and updating.
   `mise run fix` fixes what markdownlint and the hygiene steps can; typos and Vale findings take a person.
 - `mise tasks` lists the tasks; `mise tasks --hidden` also the `devkit:*` helpers they run.
 - `mise run links` checks external links, `mise run secrets` the git history: on demand, not gates.
+- Releases: `mise run patch` (or `minor`, `major`) checks, bumps `herdr-plugin.toml`, commits and tags;
+  `mise run release` pushes master and the tag, CI publishes.
 
 Files that say "Managed by devkit" are devkit's: `.config/devkit/`, `.config/mise/conf.d/devkit.toml`,
 `.config/mise/tasks/devkit/` and the CI files. Leave them as they are, `devkit update` rewrites them.

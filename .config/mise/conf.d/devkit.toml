@@ -20,8 +20,11 @@ minimum_release_age_excludes = ["pipx:hiqsol/uwiki"]
 
 [env]
 HK_MISE = "1"                             # git hooks run hk through mise, with the tools above
-# the answers the devkit:* scripts take: the folder uwiki reads pages from, which devkit:files lists
+# the answers the devkit:* scripts take: the folder uwiki reads pages from, which devkit:files lists;
+# the file whose version bump changes, the branch release pushes
 DEVKIT_VAULT = "."
+DEVKIT_VERSION_FILE = "herdr-plugin.toml"
+DEVKIT_BRANCH = "master"
 
 # check gates: CI, patch and release run it. test is the project's: mise.toml defines it, devkit's below
 # only says there is none
@@ -30,8 +33,8 @@ description = "every check: lint and the project's tests, as CI runs them"
 depends = ["lint", "test"]
 
 [tasks.test]
-description = "the project's tests: mise.toml defines them, this one only warns there are none"
-run = "echo 'warning: No tests, mise.toml defines the test task' >&2"
+description = "the project's tests: mise.toml defines them, this one fails until it does"
+run = "echo 'No tests: define the test task in mise.toml' >&2; exit 1"
 
 # lint and fix take what git sees and the pages uwiki reads, gitignored ones too: devkit:files lists them
 [tasks.lint]
@@ -53,3 +56,18 @@ run = "hk run secrets --all"
 [tasks.hooks]
 description = "install the git pre-commit hook: checks staged files, rewrites nothing"
 run = "hk install --mise"
+
+# releases of herdr-plugin.toml: devkit:bump runs check first
+[tasks.patch]
+description = "fixes: 0.2.1 -> 0.2.2, tagged"
+run = "mise run -q devkit:bump patch"
+[tasks.minor]
+description = "features: 0.2.1 -> 0.3.0, tagged"
+run = "mise run -q devkit:bump minor"
+[tasks.major]
+description = "0.2.1 -> 1.0.0, tagged"
+run = "mise run -q devkit:bump major"
+
+[tasks.release]
+description = "push master and the tag at once, CI publishes the release"
+run = "mise run -q devkit:release"
