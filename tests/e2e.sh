@@ -128,7 +128,8 @@ arg" ]'
 reset
 out=$(printf '%s\n' "$pw" | admin -u $u env -i PATH="$w/p/bin:/usr/bin:/bin" \
     HERDR_SOCKET_PATH=$d/sock HERDR_BIN_PATH="$w/fake/herdr" HERDR_PANE_ID=p1 \
-    FAKE_LOG=$d/log setsid -w sudo -S -k -p '' id -u 2>&1)
+    FAKE_LOG=$d/log setsid -w sudo -S -k -p '' id -u 2>/dev/null)
+# (stdout only: some sudo ends its empty -p prompt with a newline on stderr)
 check "sudo -S: password from stdin, no prompt" '[ "$out" = 0 ] && [ "$(prompts)" = 0 ]'
 
 out=$(as_user env -u HERDR_SOCKET_PATH setsid -w sudo -k id -u 2>&1)
