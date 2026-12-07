@@ -33,6 +33,8 @@ claude plugin marketplace add hiqsol/askpass
 claude plugin install askpass@askpass
 ```
 
+The why and call lines need `jq`; without it the prompt shows the rest.
+
 ## Security and how it works
 
 **askpass is a `sudo` wrapper, so it sees your password.** Its `sudo` goes
