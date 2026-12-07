@@ -37,7 +37,8 @@ for a; do
         --) break ;;
         --stdin) exec "$real" "$@" ;;
         --user | --group | --prompt | --close-from | --chdir | --chroot | \
-            --command-timeout | --other-user | --role | --type | --host) skip=1 ;;
+            --command-timeout | --other-user | --role | --type | --host | \
+            --auth-type | --login-class) skip=1 ;;
         --*) ;;
         -?*)
             opts=${a#-}
@@ -46,7 +47,7 @@ for a; do
                 opts=${opts#?}
                 case $c in
                     S) exec "$real" "$@" ;;
-                    [ugpCDRTUrt])
+                    [ugpCDRTUrtac])
                         [ -n "$opts" ] || skip=1
                         break
                         ;;
