@@ -3,3 +3,16 @@
 
 [tools]
 "pipx:hiqsol/uwiki" = "v0.33.1"   # the wiki tool lint runs; bump: mise use pipx:hiqsol/uwiki@vX
+
+[tasks.test]
+description = "the unit tests, and in CI the end-to-end ones: a real sudo and tmux, a test user (tests/e2e.sh)"
+run = ["sh tests/run.sh", "sh tests/e2e.sh"]
+
+[tasks.e2e]
+description = "the end-to-end tests here, in an Ubuntu container: a user with passwordless sudo, as CI has"
+run = """
+docker run --rm -v "$PWD:/src:ro" ubuntu:24.04 sh -c '
+  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sudo tmux procps perl jq >/dev/null
+  useradd -m ci && echo "ci ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/ci
+  su ci -c "ASKPASS_E2E=1 sh /src/tests/e2e.sh"'
+"""
