@@ -1,33 +1,66 @@
 #!/bin/sh
 # askpass [PROMPT] - sudo password prompt (SUDO_ASKPASS, `sudo -A`) shown where
-# it is asked: a herdr split above the calling pane, marked blocked (red cross,
-# attention alert), or a tmux popup. Shows the command, who asks, where, and
+# it is asked: a herdr split above the calling pane (below in herdr-app),
+# marked blocked (attention alert), or a tmux popup. Shows the command, who asks, where, and
 # why (Claude's description, see claude/sudo-context.sh)
 # askpass --backend: print the backend this shell would use, fail if none
+# shellcheck disable=SC2329 # cleanup, close and ended run from the EXIT trap
 set -e
 
-backend() {
-    if [ -n "$HERDR_SOCKET_PATH" ]; then
-        echo herdr
-    elif [ -n "$TMUX" ]; then
-        echo tmux
-    else
-        return 1
-    fi
+# field NAME JSON: a string field of herdr's, hc's or herdr-app's output
+field() { printf '%s' "$2" | tr -d ' \n' | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
+# place: in herdr-app (its terminals are herdr-core's, hc), the terminal to ask
+# by, $at: the caller's or the nearest ancestor with a place in the window (a
+# sub-agent's own terminal has none), its $space and $tab. Fails without one:
+# a prompt there would show nowhere, and a terminal can ask itself (plain sudo)
+place() {
+    [ -n "$HC_TERMINAL_ID" ] && command -v hc >/dev/null || return
+    at=$HC_TERMINAL_ID
+    i=0
+    while [ $i -lt 10 ]; do
+        facts=$(hc get "$at" --json 2>/dev/null)
+        space=$(field 'herdr\.space' "$facts")
+        tab=$(field 'herdr\.tab' "$facts")
+        [ -z "$space" ] || return 0
+        up=$(field parent "$facts")
+        # none, or on another machine, whose labels mean nothing here
+        case $up in '' | */*) return 1 ;; esac
+        at=$up
+        i=$((i + 1))
+    done
+    return 1
 }
+if [ -n "$HERDR_SOCKET_PATH" ]; then
+    use=herdr
+elif [ -n "$TMUX" ]; then
+    use=tmux
+elif place; then
+    use=hc
+else
+    [ "$1" = --backend ] || echo "askpass: needs a herdr or tmux session, or a herdr-app pane" >&2
+    exit 1
+fi
 if [ "$1" = --backend ]; then
-    backend
+    echo "$use"
     exit
 fi
-use=$(backend) || {
-    echo "askpass: needs a herdr or tmux session" >&2
-    exit 1
-}
 
 root=$(dirname "$(dirname "$(readlink -f "$0")")")
 id=hiqsol.askpass
 dir=$(mktemp -d)
-trap 'rm -rf "$dir"' EXIT
+# the read to stop, the prompt to close (its pane; a backend sets close), then
+# $dir: on any exit, also on a signal (sudo gives up, Ctrl+C), which else
+# skips EXIT in sh
+reader=
+answered=
+close() { :; }
+cleanup() {
+    [ -z "$reader" ] || kill "$reader" 2>/dev/null || :
+    close || :
+    rm -rf "$dir"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 fifo="$dir/pw"
 mkfifo -m 600 "$fifo"
 # the caller is sudo itself: show what it is about to run
@@ -37,12 +70,16 @@ cmd=$(ps -ww -o args= -p "$PPID" | sed 's|^[^ ]*/||; s| -A | |')
 [ -n "$cmd" ] || cmd="(command unknown: sudo's process is not visible)"
 # sudo's own prompt varies ("[sudo] password for dev: ", "[sudo: authenticate] Password: ")
 case ${1:-[sudo} in "[sudo"*) prompt="Password for $(id -un): " ;; *) prompt=$1 ;; esac
-export ASKPASS_FIFO="$fifo" ASKPASS_PROMPT="$prompt" ASKPASS_CMD="$cmd"
+# lib/prompt.sh reads what to show from $dir: none of the caller's text in an
+# argv others can list, nor to quote for herdr-app's JSON
+printf '%s\n' "$cmd" >"$dir/cmd"
+printf '%s\n' "$prompt" >"$dir/prompt"
 
 # who asks: the first ancestor of sudo that is no shell, or a script a shell
 # runs, or else the interactive shell under the terminal
+ppid() { ps -o ppid= -p "$1" | tr -d ' '; }
 who=
-p=$(ps -o ppid= -p "$PPID" | tr -d ' ')
+p=$(ppid "$PPID")
 i=0
 while [ "${p:-1}" -gt 1 ] && [ $i -lt 10 ]; do
     name=$(ps -o comm= -p "$p")
@@ -58,13 +95,13 @@ while [ "${p:-1}" -gt 1 ] && [ $i -lt 10 ]; do
             who=$name
             ;;
         env | timeout | nohup | xargs | sudo | sudo-rs) ;;
-        herdr* | tmux* | sshd* | login | systemd | *term* | ghostty | kitty | alacritty) break ;;
+        herdr* | hc | tmux* | sshd* | login | systemd | *term* | ghostty | kitty | alacritty) break ;;
         *)
             who=$name
             break
             ;;
     esac
-    p=$(ps -o ppid= -p "$p" | tr -d ' ')
+    p=$(ppid "$p")
     i=$((i + 1))
 done
 case $PWD in "$HOME"*) where="~${PWD#"$HOME"}" ;; *) where=$PWD ;; esac
@@ -74,7 +111,7 @@ ctx=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/askpass
 why=
 call=
 if [ -n "$(find "$ctx" -prune -type d -user "$(id -u)" -perm 700 2>/dev/null)" ]; then
-    ctx=$ctx/${HERDR_PANE_ID:-${TMUX_PANE:-tty}}
+    ctx=$ctx/${HERDR_PANE_ID:-${TMUX_PANE:-${HC_TERMINAL_ID:-tty}}}
     if [ -n "$(find "$ctx" -mmin -10 2>/dev/null)" ]; then
         why=$(cat "$ctx")
         call=$(cat "$ctx.cmd" 2>/dev/null) || call=
@@ -90,11 +127,11 @@ squeeze() { printf '%s' "$1" | tr -d "'\"\\\\" | tr -s ' \t\n' '   '; }
 ours() {
     c=$(squeeze "$call")
     case " $c " in *[\ \;\&\|\(\`/]"$(squeeze "$cmd")"[\ \;\&\|\)\`\<\>]*) return ;; esac
-    p=$(ps -o ppid= -p "$PPID" | tr -d ' ')
+    p=$(ppid "$PPID")
     i=0
     while [ "${p:-1}" -gt 1 ] && [ $i -lt 10 ]; do
         case $(squeeze "$(ps -ww -o args= -p "$p")") in *"$c"*) return ;; esac
-        p=$(ps -o ppid= -p "$p" | tr -d ' ')
+        p=$(ppid "$p")
         i=$((i + 1))
     done
     return 1
@@ -107,21 +144,18 @@ fi
 # the password without asking); up to 8 lines
 [ "$call" != "$cmd" ] || call=
 indent() { sed "1s/^/$1/; 2,\$s/^/      /"; }
-export ASKPASS_INFO="$dir/info"
 {
     [ -z "$why" ] || printf '%s\n' "$why" | indent 'why:  '
     [ -z "$call" ] || printf '%s\n' "$call" | awk 'NR <= 8; NR == 9 { print "…" }' | indent 'call: '
     printf 'who:  %s on %s in %s\n' "${who:-?}" "$(hostname)" "$where"
-} >"$ASKPASS_INFO"
+} >"$dir/info"
 
 case $use in
     herdr)
         herdr=${HERDR_BIN_PATH:-herdr}
         # a plain clone (not installed by herdr): link it on first use
         "$herdr" plugin list | grep -q -- "- $id " || "$herdr" plugin link "$root" >/dev/null
-        set -- --plugin "$id" --entrypoint prompt \
-            --env "ASKPASS_FIFO=$fifo" --env "ASKPASS_PROMPT=$ASKPASS_PROMPT" \
-            --env "ASKPASS_CMD=$cmd" --env "ASKPASS_INFO=$ASKPASS_INFO"
+        set -- --plugin "$id" --entrypoint prompt --env "ASKPASS_DIR=$dir"
         if [ -z "$HERDR_PANE_ID" ]; then
             # no pane to point at (a plugin command, say): the manifest's popup
             "$herdr" plugin pane open "$@" >/dev/null
@@ -132,15 +166,15 @@ case $use in
             # (prompt.sh moves it above and fits it), marked blocked (red cross,
             # attention alert pointing at the caller's tab), focused within that
             # tab only (your view stays put): go there, see, type
-            pane=$("$herdr" plugin pane open "$@" --env "ASKPASS_CALLER=$HERDR_PANE_ID" \
-                --placement split --target-pane "$HERDR_PANE_ID" --direction down --focus |
-                sed -n 's/.*"pane_id":"\([^"]*\)".*/\1/p')
+            # gone with askpass, also on timeout: no stale prompt left behind
+            pane=
+            close() { [ -z "$pane" ] || "$herdr" pane close "$pane" >/dev/null 2>&1; }
+            pane=$(field pane_id "$("$herdr" plugin pane open "$@" --env "ASKPASS_CALLER=$HERDR_PANE_ID" \
+                --placement split --target-pane "$HERDR_PANE_ID" --direction down --focus)")
             [ -n "$pane" ] || {
                 echo "askpass: herdr could not open the prompt pane" >&2
                 exit 1
             }
-            # gone with askpass, also on timeout: no stale prompt left behind
-            trap '"$herdr" pane close "$pane" >/dev/null 2>&1; rm -rf "$dir"' EXIT
             "$herdr" pane report-agent "$pane" --source askpass --agent sudo \
                 --state blocked --message "$cmd" >/dev/null || :
         fi
@@ -152,18 +186,66 @@ case $use in
         size=$(tmux display -p '#{client_width} #{client_height}')
         cw=${size% *} ch=${size#* }
         w=$((cw < 80 ? cw : 80))
-        h=$(($(fold -s -w $((w - 13)) "$ASKPASS_INFO" | wc -l) +
+        h=$(($(fold -s -w $((w - 13)) "$dir/info" | wc -l) +
             $(printf '%s\n' "$cmd" | fold -s -w $((w - 7)) | wc -l) + 8))
         # shellcheck disable=SC2016 # $ASKPASS_SH is for the popup's shell
         tmux display-popup -E -w "$w" -h $((h < ch ? h : ch)) -T sudo \
-            -e "ASKPASS_FIFO=$fifo" -e "ASKPASS_PROMPT=$ASKPASS_PROMPT" \
-            -e "ASKPASS_CMD=$cmd" -e "ASKPASS_INFO=$ASKPASS_INFO" \
-            -e "ASKPASS_SH=$root/lib/prompt.sh" 'sh "$ASKPASS_SH"' &
+            -e "ASKPASS_DIR=$dir" -e "ASKPASS_SH=$root/lib/prompt.sh" 'sh "$ASKPASS_SH"' &
+        ;;
+    hc)
+        # the prompt's terminal, set in one assignment: sh runs a trap only after
+        # it, so cleanup sees every prompt made. One that answered is ending by
+        # itself: a second for that, as a kill hangs up what it still runs, and
+        # sh prints "Hangup" over the prompt
+        term=
+        ended() {
+            i=0
+            while hc get "$term" --json 2>/dev/null | tr -d ' \n' | grep -q '"state":"live"'; do
+                [ "$i" -lt 20 ] || return 1
+                i=$((i + 1))
+                sleep 0.05
+            done
+        }
+        close() {
+            [ -n "$term" ] || return 0
+            { [ -n "$answered" ] && ended; } || hc kill "$term" >/dev/null 2>&1
+            hc rm "$term" >/dev/null 2>&1
+        }
+        # a window on this machine: a split below that pane, focused within its
+        # tab only. Not moved above, as in herdr: closed there, its rows would go
+        # to the pane above, not back to the caller
+        pane=$(herdr-app ls 2>/dev/null | tr -d ' \n' |
+            sed -n 's/.*{"terminal":"'"$at"'","pane":"\([^"]*\)".*/\1/p')
+        if [ -n "$pane" ]; then
+            json() { printf '%s' "$1" | sed 's/[\\"]/\\&/g'; }
+            term=$(field terminal "$(herdr-app 'do' pane.split "{\"pane\":\"$pane\",\"direction\":\"down\",\"argv\":[\"/bin/sh\",\"$(json "$root/lib/prompt.sh")\",\"$(json "$dir")\"]}" 2>/dev/null)")
+        fi
+        # no window here (closed, or it is on the machine you came from): a
+        # terminal labeled with the caller's tab, which the window shows there.
+        # No notes: hc would type them into the caller, an agent
+        if [ -z "$term" ]; then
+            set -- --label "herdr.space=$space"
+            [ -z "$tab" ] || set -- "$@" --label "herdr.tab=$tab"
+            term=$(field address "$(hc run --bg --json --rm --no-notify --parent "$HC_TERMINAL_ID" "$@" \
+                -- /bin/sh "$root/lib/prompt.sh" "$dir")")
+        fi
+        [ -n "$term" ] || {
+            echo "askpass: herdr-app could not open the prompt" >&2
+            exit 1
+        }
         ;;
 esac
 
 # the prompt gives up after 300s itself (a tmux popup outlives askpass); this
-# one is the backstop
-pw=$(timeout 305 cat "$fifo")
-[ -n "$pw" ] || exit 1
-printf '%s\n' "$pw"
+# timeout is the backstop ($ASKPASS_BACKSTOP: seconds, for the tests). Read in
+# the background: a signal stops a wait at once, not a command in $(...)
+LC_ALL=C timeout "${ASKPASS_BACKSTOP:-305}" grep . "$fifo" &
+reader=$!
+st=0
+wait "$reader" || st=$?
+reader=
+# 0: the password (grep printed it), 1: cancelled (an empty line or EOF); both
+# from the prompt, which is ending by itself
+# shellcheck disable=SC2034 # read by close
+[ "$st" -gt 1 ] || answered=1
+exit "$st"

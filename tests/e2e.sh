@@ -74,8 +74,10 @@ echo "$*" >>"$FAKE_LOG"
 case "$1 $2 $3" in
     "plugin list "*) echo "- hiqsol.askpass (Askpass) enabled [local:x]" ;;
     "plugin pane open")
-        for a; do case $a in ASKPASS_FIFO=*) fifo=${a#*=} ;; ASKPASS_INFO=*) cp "${a#*=}" "$FAKE_LOG.info" ;; esac; done
-        (printf '%s\n' "$FAKE_ANSWER" >"$fifo") >/dev/null 2>&1 &
+        for a; do case $a in ASKPASS_DIR=*) d=${a#*=} ;; esac; done
+        cp "$d/info" "$FAKE_LOG.info"
+        cp "$d/cmd" "$FAKE_LOG.cmd"
+        (printf '%s\n' "$FAKE_ANSWER" >"$d/pw") >/dev/null 2>&1 &
         echo '{"result":{"pane":{"pane_id":"p9"}}}'
         ;;
 esac
@@ -96,7 +98,7 @@ as_user() {
 }
 log() { admin cat $d/log 2>/dev/null; }
 info() { admin cat $d/log.info 2>/dev/null; }
-reset() { admin rm -f $d/log $d/log.info; }
+reset() { admin rm -f $d/log $d/log.info $d/log.cmd; }
 prompts() { log | grep -c "plugin pane open"; }
 
 reset
@@ -107,7 +109,7 @@ check "herdr: asked once, in a split by the caller" \
 check "herdr: split marked blocked and closed" \
     'log | grep -q "report-agent p9 .* --state blocked" && log | grep -q "pane close p9"'
 check "herdr: the real sudo, not the planted one" '! log | grep -q planted'
-check "herdr: the command shown" 'log | grep -q "ASKPASS_CMD=sudo -k id -u"'
+check "herdr: the command shown" '[ "$(admin cat $d/log.cmd)" = "sudo -k id -u" ]'
 
 reset
 out=$(as_user FAKE_ANSWER=wrong setsid -w sudo -k id -u 2>&1)
@@ -135,7 +137,7 @@ check "sudo -S: password from stdin, no prompt" '[ "$out" = 0 ] && [ "$(prompts)
 out=$(as_user env -u HERDR_SOCKET_PATH setsid -w sudo -k id -u 2>&1)
 rc=$?
 check "no herdr, tmux or terminal: refused, said why" \
-    '[ $rc -ne 0 ] && case $out in *"askpass: needs a herdr or tmux session"*) true ;; *) false ;; esac'
+    '[ $rc -ne 0 ] && case $out in *"askpass: needs a herdr or tmux session, or a herdr-app pane"*) true ;; *) false ;; esac'
 
 # Claude: its PreToolUse hook keeps the description, sudo asks with it as why;
 # the SessionStart hook's PATH line puts bin/sudo before the system's

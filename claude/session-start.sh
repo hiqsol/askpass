@@ -15,5 +15,5 @@ if [ -n "$CLAUDE_ENV_FILE" ]; then
         printf '%s\n' "$line" >>"$CLAUDE_ENV_FILE"
 fi
 cat <<'TXT'
-sudo works without a tty here: the password prompt opens in a herdr split (or a tmux popup) for the user. Just run `sudo`, never `sudo -S` or `sudo -n`. Always give a Bash call that uses sudo a description: the prompt shows it as why.
+sudo works without a tty here: the password prompt opens in a split by this pane (or a tmux popup) for the user. Just run `sudo`, never `sudo -S` or `sudo -n`. Always give a Bash call that uses sudo a description: the prompt shows it as why.
 TXT

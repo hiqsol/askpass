@@ -5,7 +5,8 @@ the password prompt there.
 
 Every `sudo` — yours, a script, a coding agent without a terminal — asks in a
 split above the pane that ran it, marked with herdr's red cross and alert.
-Nothing modal: switch around, look, then type. Outside herdr: a tmux popup.
+Nothing modal: switch around, look, then type. The same in herdr-app (a split
+below); elsewhere a tmux popup.
 
 ![askpass in herdr: the prompt split above the pane that ran sudo](docs/screenshot.png)
 
@@ -25,7 +26,9 @@ Then put the shims first on PATH (they survive updates):
 export PATH="$HOME/.local/state/herdr/plugins/hiqsol.askpass/bin:$PATH"
 ```
 
-tmux-only hosts: `git clone` this repo and put its `bin` first on PATH.
+Without herdr (herdr-app, tmux): `git clone` this repo and put its `bin` first
+on PATH. In herdr-app, a machine you reach over SSH needs askpass too; its prompt
+opens beside the pane, not below.
 Claude Code (sudo wrapper first on its PATH, plus the why and call lines):
 
 ```sh
@@ -57,7 +60,7 @@ What it can't do is protect you from a malicious program already running as
 your user: such a program could draw a fake prompt of its own. askpass helps
 you see what you're approving; it isn't a sandbox.
 
-Check it yourself: about 380 lines of POSIX `sh` in `bin/`, `lib/` and
+Check it yourself: about 520 lines of POSIX `sh` in `bin/`, `lib/` and
 `claude/`. To run only code you have read, pin a commit: `--ref <commit>` for
 herdr, `hiqsol/askpass#<commit>` for Claude (a tag works too, but a tag can be
 moved). Read the diff before you move the pin.
